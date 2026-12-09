@@ -42,6 +42,13 @@ func main() {
 }
 ```
 
+| Method | Endpoint |
+|---|---|
+| `client.Ping(ctx)` | [`GET /v1/ping`](https://docs.snowsign.io/reference/ping/) |
+| `client.Accounts(ctx)` | [`GET /v1/accounts`](https://docs.snowsign.io/reference/accounts/) |
+
+Timestamps are Unix milliseconds (`CreatedAtMillis`), with a `time.Time` beside each (`CreatedAt()`).
+
 Options: `snow.WithBaseURL`, `snow.WithHTTPClient`, `snow.WithUserAgent`.
 
 ## Errors
