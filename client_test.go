@@ -1,0 +1,270 @@
+package snow
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha512"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+const (
+	testVault = "0b7d1c9e-6f0a-4a53-9d0e-3c1f6a2b8e41"
+	testKey   = "5e2f8a34-1c7b-4d9e-8f60-2a9b7c4d1e03"
+)
+
+// server checks a request the way the API's reference describes it and
+// answers with reply, or an auth_failed envelope.
+func server(t *testing.T, pub *ecdsa.PublicKey, reply func(w http.ResponseWriter, r *http.Request, body []byte)) *httptest.Server {
+	t.Helper()
+	nonceForm := regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+	tsForm := regexp.MustCompile(`^[0-9]{13}$`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set(HeaderRequestID, "req-1")
+		h := r.Header
+		text := SigningString(h.Get(HeaderVault), h.Get(HeaderKey), h.Get(HeaderTimestamp), h.Get(HeaderNonce), r.Method, r.URL.RequestURI(), body)
+		digest := sha512.Sum384([]byte(text))
+		sig, err := base64.StdEncoding.DecodeString(h.Get(HeaderSignature))
+		ok := err == nil && h.Get(HeaderVault) == testVault && h.Get(HeaderKey) == testKey &&
+			nonceForm.MatchString(h.Get(HeaderNonce)) && tsForm.MatchString(h.Get(HeaderTimestamp)) &&
+			ecdsa.VerifyASN1(pub, digest[:], sig)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"success":false,"code":2001,"error":"The key, vault or signature is wrong."}`))
+			return
+		}
+		reply(w, r, body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func TestPing(t *testing.T) {
+	key := newKey(t)
+	srv := server(t, &key.PublicKey, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/ping" {
+			t.Errorf("got %s %s", r.Method, r.URL.Path)
+		}
+		if !strings.Contains(r.Header.Get("User-Agent"), "snow-go/"+Version) {
+			t.Errorf("User-Agent %q", r.Header.Get("User-Agent"))
+		}
+		_, _ = w.Write([]byte(`{"success":true,"code":0,"data":{"message":"pong","vault_id":"` + testVault + `","key_id":"` + testKey + `","role":"read","time":1796840030726}}`))
+	})
+	c, err := New(testVault, testKey, key, WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pong, err := c.Ping(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pong.Message != "pong" || pong.VaultID != testVault || pong.KeyID != testKey || pong.Role != RoleRead || pong.Time().UnixMilli() != 1796840030726 {
+		t.Fatalf("pong %+v", pong)
+	}
+}
+
+func TestCallSignsQueryAndBody(t *testing.T) {
+	key := newKey(t)
+	srv := server(t, &key.PublicKey, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.URL.RequestURI() != "/v1/things?a=1&b=x%20y" || string(body) != `{"n":1}` || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("got %s %q %q", r.URL.RequestURI(), body, r.Header.Get("Content-Type"))
+		}
+		_, _ = w.Write([]byte(`{"success":true,"code":0,"data":{"ok":true}}`))
+	})
+	c, _ := New(testVault, testKey, key, WithBaseURL(srv.URL))
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := c.Call(context.Background(), http.MethodPost, "/v1/things?a=1&b=x%20y", map[string]int{"n": 1}, &out); err != nil || !out.OK {
+		t.Fatalf("call: %v %+v", err, out)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	key := newKey(t)
+	srv := server(t, &key.PublicKey, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		switch r.URL.Path {
+		case "/v1/limited":
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"success":false,"code":1003,"error":"Too many requests."}`))
+		case "/v1/newer":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"success":false,"code":4321,"error":"Something new."}`))
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`<html>bad gateway</html>`))
+		}
+	})
+	c, _ := New(testVault, testKey, key, WithBaseURL(srv.URL))
+	ctx := context.Background()
+
+	err := c.Call(ctx, http.MethodGet, "/v1/limited", nil, nil)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeRateLimited || e.Status != 429 || e.RequestID != "req-1" || e.Message != "Too many requests." {
+		t.Fatalf("rate limited: %v", err)
+	}
+	if !errors.Is(err, CodeRateLimited) || errors.Is(err, CodeAuthFailed) || CodeOf(err) != CodeRateLimited {
+		t.Fatalf("errors.Is on %v", err)
+	}
+	if got := err.Error(); !strings.Contains(got, "rate_limited (1003)") {
+		t.Fatalf("text %q", got)
+	}
+
+	err = c.Call(ctx, http.MethodGet, "/v1/newer", nil, nil)
+	if CodeOf(err) != Code(4321) || !strings.Contains(err.Error(), "code_4321") {
+		t.Fatalf("newer code: %v", err)
+	}
+	err = c.Call(ctx, http.MethodGet, "/v1/proxy", nil, nil)
+	if !errors.As(err, &e) || e.Code != CodeUnknown || e.Status != 502 {
+		t.Fatalf("not an envelope: %v", err)
+	}
+
+	// Another key's signature is refused.
+	other, _ := New(testVault, testKey, newKey(t), WithBaseURL(srv.URL))
+	if _, err := other.Ping(ctx); !errors.Is(err, CodeAuthFailed) {
+		t.Fatalf("wrong key: %v", err)
+	}
+}
+
+func TestNewRefuses(t *testing.T) {
+	key := newKey(t)
+	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	for name, f := range map[string]func() error{
+		"uppercase vault": func() error { _, err := New(strings.ToUpper(testVault), testKey, key); return err },
+		"key not a uuid":  func() error { _, err := New(testVault, "key", key); return err },
+		"nil key":         func() error { _, err := New(testVault, testKey, nil); return err },
+		"P-256 key":       func() error { _, err := New(testVault, testKey, p256); return err },
+		"base with path": func() error {
+			_, err := New(testVault, testKey, key, WithBaseURL("https://api.snowsign.io/v1"))
+			return err
+		},
+		"base no scheme": func() error { _, err := New(testVault, testKey, key, WithBaseURL("api.snowsign.io")); return err },
+	} {
+		if f() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	c, _ := New(testVault, testKey, key)
+	if err := c.Call(context.Background(), http.MethodPost, "/v1/x", strings.Repeat("a", MaxBodyBytes), nil); err == nil {
+		t.Error("an oversized body was sent")
+	}
+	if err := c.Call(context.Background(), http.MethodGet, "v1/ping", nil, nil); err == nil {
+		t.Error("a target without / was sent")
+	}
+}
+
+func TestParsePrivateKey(t *testing.T) {
+	key := newKey(t)
+	sec1, _ := x509.MarshalECPrivateKey(key)
+	pkcs8, _ := x509.MarshalPKCS8PrivateKey(key)
+	for name, block := range map[string]*pem.Block{
+		"SEC 1":   {Type: "EC PRIVATE KEY", Bytes: sec1},
+		"PKCS #8": {Type: "PRIVATE KEY", Bytes: pkcs8},
+	} {
+		got, err := ParsePrivateKey(pem.EncodeToMemory(block))
+		if err != nil || !got.Equal(key) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	small, _ := x509.MarshalECPrivateKey(p256)
+	pub, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	for name, in := range map[string][]byte{
+		"P-256":      pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: small}),
+		"public key": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub}),
+		"encrypted":  pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: pkcs8}),
+		"not PEM":    []byte("hello"),
+	} {
+		if _, err := ParsePrivateKey(in); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// A key made with the documented openssl commands loads, and openssl
+// verifies what the client signs.
+func TestOpenSSL(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("no openssl")
+	}
+	dir := t.TempDir()
+	priv, pub := filepath.Join(dir, "snow-api-key.pem"), filepath.Join(dir, "snow-api-key.pub")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("openssl", args...).CombinedOutput(); err != nil {
+			t.Fatalf("openssl %v: %v\n%s", args, err, out)
+		}
+	}
+	run("ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", priv)
+	run("ec", "-in", priv, "-pubout", "-out", pub)
+	key, err := LoadPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := New(testVault, testKey, key)
+	req, _ := http.NewRequest(http.MethodGet, "https://api.snowsign.io/v1/ping", nil)
+	if err := c.sign(req, http.MethodGet, "/v1/ping", nil); err != nil {
+		t.Fatal(err)
+	}
+	text := SigningString(testVault, testKey, req.Header.Get(HeaderTimestamp), req.Header.Get(HeaderNonce), http.MethodGet, "/v1/ping", nil)
+	sig, _ := base64.StdEncoding.DecodeString(req.Header.Get(HeaderSignature))
+	textFile, sigFile := filepath.Join(dir, "text"), filepath.Join(dir, "sig")
+	_ = os.WriteFile(textFile, []byte(text), 0o600)
+	_ = os.WriteFile(sigFile, sig, 0o600)
+	run("dgst", "-sha384", "-verify", pub, "-signature", sigFile, textFile)
+}
+
+// spec_gen.go is what internal/gen writes from spec.json.
+func TestGeneratedIsCurrent(t *testing.T) {
+	before, err := os.ReadFile("spec_gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile("spec_gen.go", before, 0o644) })
+	if out, err := exec.Command("go", "run", "./internal/gen").CombinedOutput(); err != nil {
+		t.Fatalf("gen: %v\n%s", err, out)
+	}
+	after, _ := os.ReadFile("spec_gen.go")
+	if string(before) != string(after) {
+		t.Fatal("spec_gen.go is stale: run go generate")
+	}
+	var s struct {
+		Codes []struct {
+			Code int
+			Name string
+		}
+	}
+	raw, _ := os.ReadFile("spec.json")
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range s.Codes {
+		if Code(c.Code).String() != c.Name {
+			t.Errorf("code %d is %q, want %q", c.Code, Code(c.Code), c.Name)
+		}
+	}
+}

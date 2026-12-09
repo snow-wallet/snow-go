@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Prints the client's version, or sets it: scripts/version [X.Y.Z]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ $# -eq 0 ]; then
+	sed -n 's/^const Version = "\(.*\)"$/\1/p' version.go
+	exit 0
+fi
+[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version: $1" >&2; exit 2; }
+sed -i.bak "s/^const Version = \".*\"$/const Version = \"$1\"/" version.go && rm version.go.bak
