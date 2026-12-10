@@ -65,6 +65,10 @@ const (
 	CodeVaultUnavailable Code = 2008
 	// CodeKeyPending: This API key is waiting for the owner's approval. (HTTP 401)
 	CodeKeyPending Code = 2009
+	// CodeAccountNotFound: No such account. (HTTP 404)
+	CodeAccountNotFound Code = 3000
+	// CodeTransactionNotFound: No such transaction. (HTTP 404)
+	CodeTransactionNotFound Code = 3001
 	// CodeInternal: Something went wrong. Try again. (HTTP 500)
 	CodeInternal Code = 9000
 )
@@ -86,5 +90,7 @@ var codeNames = map[Code]string{
 	CodeRoleNotAllowed:       "role_not_allowed",
 	CodeVaultUnavailable:     "vault_unavailable",
 	CodeKeyPending:           "key_pending",
+	CodeAccountNotFound:      "account_not_found",
+	CodeTransactionNotFound:  "transaction_not_found",
 	CodeInternal:             "internal",
 }
