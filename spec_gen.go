@@ -65,12 +65,34 @@ const (
 	CodeVaultUnavailable Code = 2008
 	// CodeKeyPending: This API key is waiting for the owner's approval. (HTTP 401)
 	CodeKeyPending Code = 2009
+	// CodeKeyMemberGone: The member who added this key can no longer sign in the vault. (HTTP 403)
+	CodeKeyMemberGone Code = 2010
 	// CodeAccountNotFound: No such account. (HTTP 404)
 	CodeAccountNotFound Code = 3000
 	// CodeTransactionNotFound: No such transaction. (HTTP 404)
 	CodeTransactionNotFound Code = 3001
+	// CodeQuoteNotFound: No such quote. (HTTP 404)
+	CodeQuoteNotFound Code = 3002
+	// CodeQuoteExpired: This quote expired. (HTTP 409)
+	CodeQuoteExpired Code = 3003
+	// CodeQuoteUsed: This quote was already used. (HTTP 409)
+	CodeQuoteUsed Code = 3004
+	// CodeRequestNotFound: No such request. (HTTP 404)
+	CodeRequestNotFound Code = 3005
+	// CodeUnprocessable: The request can't be done. (HTTP 422)
+	CodeUnprocessable Code = 4000
+	// CodePriceMoved: The price moved past the slippage. (HTTP 409)
+	CodePriceMoved Code = 4001
+	// CodePolicyRefused: The vault's policy refused this. (HTTP 403)
+	CodePolicyRefused Code = 4002
+	// CodeVaultFrozen: The vault is frozen. (HTTP 403)
+	CodeVaultFrozen Code = 4003
+	// CodeNoRoute: No provider offers this swap. (HTTP 422)
+	CodeNoRoute Code = 4004
 	// CodeInternal: Something went wrong. Try again. (HTTP 500)
 	CodeInternal Code = 9000
+	// CodeUnavailable: A service Snow depends on failed. Try again. (HTTP 503)
+	CodeUnavailable Code = 9001
 )
 
 var codeNames = map[Code]string{
@@ -90,7 +112,18 @@ var codeNames = map[Code]string{
 	CodeRoleNotAllowed:       "role_not_allowed",
 	CodeVaultUnavailable:     "vault_unavailable",
 	CodeKeyPending:           "key_pending",
+	CodeKeyMemberGone:        "key_member_gone",
 	CodeAccountNotFound:      "account_not_found",
 	CodeTransactionNotFound:  "transaction_not_found",
+	CodeQuoteNotFound:        "quote_not_found",
+	CodeQuoteExpired:         "quote_expired",
+	CodeQuoteUsed:            "quote_used",
+	CodeRequestNotFound:      "request_not_found",
+	CodeUnprocessable:        "unprocessable",
+	CodePriceMoved:           "price_moved",
+	CodePolicyRefused:        "policy_refused",
+	CodeVaultFrozen:          "vault_frozen",
+	CodeNoRoute:              "no_route",
 	CodeInternal:             "internal",
+	CodeUnavailable:          "unavailable",
 }
