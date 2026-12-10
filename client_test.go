@@ -380,3 +380,57 @@ func TestTransactions(t *testing.T) {
 		t.Fatalf("an account's page: %v %+v %q", err, one, next)
 	}
 }
+
+func TestMoney(t *testing.T) {
+	const account, other = "7c1e5b2a-9d43-4f0e-8a6b-2f3c4d5e6f70", "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"
+	request := `{"id":"3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f","kind":"transfer","status":"executing","summary":"0.002 BNB","network":"BSC","hash":null,"error":null,"reference":"float-1","created_at":1765300010000,"updated_at":1765300011000}`
+	replies := map[string]string{
+		"POST /v1/transfers": request,
+		"GET /v1/requests/3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f": strings.Replace(request, `"executing"`, `"completed"`, 1),
+		"POST /v1/swaps/quote": `{"quote_id":"q1","expires_at":1765300300000,"amount":"250","offers":[{"provider":"kyber","amount_out":"249.31","amount_in_usd":"250","amount_out_usd":null,"fee_usd":null,"seconds":40,"steps":["Approve","Swap"],"network_fee":"0.00021","fee_short":true}],"unavailable":[{"provider":"near","reason":"no"}]}`,
+		"POST /v1/swaps":       `{"provider":"kyber","amount_out":"249.31","min_out":"246.81","requests":[` + strings.Replace(request, `"transfer"`, `"swap"`, 1) + `]}`,
+	}
+	key := newKey(t)
+	bodies := map[string]string{}
+	srv := server(t, &key.PublicKey, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		data, ok := replies[r.Method+" "+r.URL.RequestURI()]
+		if !ok {
+			t.Errorf("got %s %s", r.Method, r.URL.RequestURI())
+		}
+		bodies[r.URL.RequestURI()] = string(body)
+		_, _ = w.Write([]byte(`{"success":true,"code":0,"data":` + data + `}`))
+	})
+	c, err := New(testVault, testKey, key, WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	sent, err := c.Transfer(ctx, Transfer{Asset: Coin("BSC"), Amount: "0.002", Source: AccountParty(account), Destination: AccountParty(other), Reference: "float-1"})
+	if err != nil || sent.Kind != RequestTransfer || sent.Status != StatusExecuting || sent.Done() || sent.Hash != "" || sent.Reference != "float-1" || sent.CreatedAt().UnixMilli() != 1765300010000 {
+		t.Fatalf("transfer: %v %+v", err, sent)
+	}
+	if want := `{"asset":{"network":"BSC","contract":null},"amount":"0.002","source":{"type":"account","id":"` + account + `"},"destination":{"type":"account","id":"` + other + `"},"reference":"float-1"}`; bodies["/v1/transfers"] != want {
+		t.Fatalf("transfer body %s", bodies["/v1/transfers"])
+	}
+	read, err := c.Request(ctx, sent.ID)
+	if err != nil || !read.Done() || read.Status != StatusCompleted {
+		t.Fatalf("request: %v %+v", err, read)
+	}
+
+	q, err := c.QuoteSwap(ctx, SwapQuoteRequest{AccountID: account, From: Token("BSC", "0xabc"), To: Coin("BSC"), Max: true})
+	if err != nil || q.QuoteID != "q1" || len(q.Offers) != 1 || !q.Offers[0].FeeShort || q.Offers[0].NetworkFee != "0.00021" || q.Offers[0].FeeUSD != "" ||
+		len(q.Unavailable) != 1 || q.ExpiresAt().UnixMilli() != 1765300300000 {
+		t.Fatalf("quote: %v %+v", err, q)
+	}
+	if want := `{"account_id":"` + account + `","from":{"network":"BSC","contract":"0xabc"},"to":{"network":"BSC","contract":null},"max":true}`; bodies["/v1/swaps/quote"] != want {
+		t.Fatalf("quote body %s", bodies["/v1/swaps/quote"])
+	}
+	made, err := c.Swap(ctx, SwapRequest{QuoteID: q.QuoteID, SlippageBps: 100})
+	if err != nil || made.MinOut != "246.81" || len(made.Requests) != 1 || made.Requests[0].Kind != RequestSwap {
+		t.Fatalf("swap: %v %+v", err, made)
+	}
+	if want := `{"quote_id":"q1","slippage_bps":100}`; bodies["/v1/swaps"] != want {
+		t.Fatalf("swap body %s", bodies["/v1/swaps"])
+	}
+}
