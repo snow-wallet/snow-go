@@ -45,7 +45,10 @@ func main() {
 | Method | Endpoint |
 |---|---|
 | `client.Ping(ctx)` | [`GET /v1/ping`](https://docs.snowsign.io/reference/ping/) |
-| `client.Accounts(ctx)` | [`GET /v1/accounts`](https://docs.snowsign.io/reference/accounts/) |
+| `client.Accounts(ctx)` | [`GET /v1/accounts`](https://docs.snowsign.io/reference/accounts/), every page |
+| `client.AccountsPage(ctx, page)` | [`GET /v1/accounts`](https://docs.snowsign.io/reference/accounts/), one page |
+
+A list comes in [pages](https://docs.snowsign.io/pagination/). The plain method reads them all; the `Page` one takes `snow.Page{Limit, Cursor}` and returns the next page's cursor, empty on the last.
 
 Timestamps are Unix milliseconds (`CreatedAtMillis`), with a `time.Time` beside each (`CreatedAt()`).
 

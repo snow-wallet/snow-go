@@ -271,19 +271,39 @@ func TestGeneratedIsCurrent(t *testing.T) {
 
 func TestAccounts(t *testing.T) {
 	key := newKey(t)
+	// Three pages: the client follows next_cursor to the last.
+	pages := map[string]string{
+		"/v1/accounts":                     `{"accounts":[{"id":"7c1e5b2a-9d43-4f0e-8a6b-2f3c4d5e6f70","label":"Main","created_at":1765300000000}],"next_cursor":"b25l"}`,
+		"/v1/accounts?cursor=b25l":         `{"accounts":[{"id":"8d2f6c3b-0e54-4a1f-9b7c-3a4d5e6f7081","label":"Desk","created_at":1765300001500}],"next_cursor":"dHdv"}`,
+		"/v1/accounts?cursor=dHdv":         `{"accounts":[],"next_cursor":null}`,
+		"/v1/accounts?limit=1":             `{"accounts":[{"id":"7c1e5b2a-9d43-4f0e-8a6b-2f3c4d5e6f70","label":"Main","created_at":1765300000000}],"next_cursor":"b25l"}`,
+		"/v1/accounts?cursor=b25l&limit=1": `{"accounts":[{"id":"8d2f6c3b-0e54-4a1f-9b7c-3a4d5e6f7081","label":"Desk","created_at":1765300001500}]}`,
+	}
+	var asked []string
 	srv := server(t, &key.PublicKey, func(w http.ResponseWriter, r *http.Request, _ []byte) {
-		if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/accounts" {
+		data, ok := pages[r.URL.RequestURI()]
+		if r.Method != http.MethodGet || !ok {
 			t.Errorf("got %s %s", r.Method, r.URL.RequestURI())
 		}
-		_, _ = w.Write([]byte(`{"success":true,"code":0,"data":{"accounts":[{"id":"7c1e5b2a-9d43-4f0e-8a6b-2f3c4d5e6f70","label":"Main","created_at":1765300000000},{"id":"8d2f6c3b-0e54-4a1f-9b7c-3a4d5e6f7081","label":"Desk","created_at":1765300001500}]}}`))
+		asked = append(asked, r.URL.RequestURI())
+		_, _ = w.Write([]byte(`{"success":true,"code":0,"data":` + data + `}`))
 	})
 	c, _ := New(testVault, testKey, key, WithBaseURL(srv.URL))
 	got, err := c.Accounts(context.Background())
-	if err != nil || len(got) != 2 {
-		t.Fatalf("accounts: %v %+v", err, got)
+	if err != nil || len(got) != 2 || len(asked) != 3 {
+		t.Fatalf("accounts: %v %+v from %v", err, got, asked)
 	}
 	if got[0].ID != "7c1e5b2a-9d43-4f0e-8a6b-2f3c4d5e6f70" || got[0].Label != "Main" || got[0].CreatedAtMillis != 1765300000000 ||
 		got[1].Label != "Desk" || got[1].CreatedAt().UnixMilli() != 1765300001500 {
 		t.Fatalf("accounts %+v", got)
+	}
+
+	one, next, err := c.AccountsPage(context.Background(), Page{Limit: 1})
+	if err != nil || len(one) != 1 || one[0].Label != "Main" || next != "b25l" {
+		t.Fatalf("first page: %v %+v %q", err, one, next)
+	}
+	one, next, err = c.AccountsPage(context.Background(), Page{Limit: 1, Cursor: next})
+	if err != nil || len(one) != 1 || one[0].Label != "Desk" || next != "" {
+		t.Fatalf("last page: %v %+v %q", err, one, next)
 	}
 }
