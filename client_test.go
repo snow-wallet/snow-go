@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -305,5 +306,77 @@ func TestAccounts(t *testing.T) {
 	one, next, err = c.AccountsPage(context.Background(), Page{Limit: 1, Cursor: next})
 	if err != nil || len(one) != 1 || one[0].Label != "Desk" || next != "" {
 		t.Fatalf("last page: %v %+v %q", err, one, next)
+	}
+}
+
+// pagesServer answers each request with its page's data, and notes what
+// was asked.
+func pagesServer(t *testing.T, pages map[string]string) (*Client, *[]string) {
+	t.Helper()
+	key := newKey(t)
+	asked := &[]string{}
+	srv := server(t, &key.PublicKey, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		data, ok := pages[r.URL.RequestURI()]
+		if r.Method != http.MethodGet || !ok {
+			t.Errorf("got %s %s", r.Method, r.URL.RequestURI())
+		}
+		*asked = append(*asked, r.URL.RequestURI())
+		_, _ = w.Write([]byte(`{"success":true,"code":0,"data":` + data + `}`))
+	})
+	c, err := New(testVault, testKey, key, WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, asked
+}
+
+func TestBalances(t *testing.T) {
+	const account = "7c1e5b2a-9d43-4f0e-8a6b-2f3c4d5e6f70"
+	eth := `{"account_id":"` + account + `","network":"Ethereum","asset":"ETH","contract":null,"amount":"1.25","as_of":1765300000000}`
+	usdt := `{"account_id":"` + account + `","network":"Ethereum","asset":"USDT","contract":"0xdAC17F958D2ee523a2206206994597C13D831ec7","amount":"250","as_of":1765300001500}`
+	ton := `{"account_id":"` + account + `","network":"Ton"}`
+	c, asked := pagesServer(t, map[string]string{
+		"/v1/balances":             `{"balances":[` + eth + `],"unavailable":[` + ton + `],"next_cursor":"b25l"}`,
+		"/v1/balances?cursor=b25l": `{"balances":[` + usdt + `],"unavailable":[` + ton + `],"next_cursor":null}`,
+		"/v1/accounts/" + account + "/balances?asset=USDT&limit=5&network=Ethereum": `{"balances":[` + usdt + `],"unavailable":[],"next_cursor":null}`,
+	})
+	all, err := c.Balances(context.Background(), BalanceFilter{})
+	if err != nil || len(all.Balances) != 2 || len(all.Unavailable) != 1 || all.Unavailable[0] != (UnreadBalance{account, "Ton"}) || len(*asked) != 2 {
+		t.Fatalf("balances: %v %+v from %v", err, all, *asked)
+	}
+	if b := all.Balances; b[0] != (Balance{account, "Ethereum", "ETH", "", "1.25", 1765300000000}) || b[1].Contract != "0xdAC17F958D2ee523a2206206994597C13D831ec7" ||
+		b[1].AsOf().UnixMilli() != 1765300001500 {
+		t.Fatalf("balances %+v", b)
+	}
+	one, err := c.BalancesPage(context.Background(), BalanceFilter{AccountID: account, Network: "Ethereum", Asset: "USDT"}, Page{Limit: 5})
+	if err != nil || len(one.Balances) != 1 || one.Balances[0].Amount != "250" || one.NextCursor != "" {
+		t.Fatalf("an account's page: %v %+v", err, one)
+	}
+}
+
+func TestTransactions(t *testing.T) {
+	const account = "7c1e5b2a-9d43-4f0e-8a6b-2f3c4d5e6f70"
+	tx := func(id, asset, contract string) string {
+		return `{"id":"` + id + `","account_id":"` + account + `","network":"Ethereum","hash":"0xabc","direction":"in","asset":"` + asset + `","contract":` + contract +
+			`,"amount":"250","address":"0x8ba1","counterparty":null,"failed":false,"flagged":true,"time":1765300000000}`
+	}
+	c, asked := pagesServer(t, map[string]string{
+		"/v1/transactions":             `{"transactions":[` + tx("b", "USDT", `"0xdAC1"`) + `],"next_cursor":"b25l"}`,
+		"/v1/transactions?cursor=b25l": `{"transactions":[` + tx("a", "ETH", "null") + `],"next_cursor":null}`,
+		"/v1/accounts/" + account + "/transactions?after=a&asset=USDT&direction=in&from=1765300000000&limit=1&network=Ethereum&to=1765300060000": `{"transactions":[` + tx("b", "USDT", `"0xdAC1"`) + `],"next_cursor":"dHdv"}`,
+	})
+	all, err := c.Transactions(context.Background(), TransactionFilter{})
+	if err != nil || len(all) != 2 || len(*asked) != 2 {
+		t.Fatalf("transactions: %v %+v from %v", err, all, *asked)
+	}
+	if all[0] != (Transaction{"b", account, "Ethereum", "0xabc", DirectionIn, "USDT", "0xdAC1", "250", "0x8ba1", "", false, true, 1765300000000}) ||
+		all[1].Contract != "" || all[1].Time().UnixMilli() != 1765300000000 {
+		t.Fatalf("transactions %+v", all)
+	}
+	from := time.UnixMilli(1765300000000)
+	one, next, err := c.TransactionsPage(context.Background(), TransactionFilter{AccountID: account, Direction: DirectionIn, Network: "Ethereum", Asset: "USDT",
+		From: from, To: from.Add(time.Minute), After: "a"}, Page{Limit: 1})
+	if err != nil || len(one) != 1 || one[0].ID != "b" || next != "dHdv" {
+		t.Fatalf("an account's page: %v %+v %q", err, one, next)
 	}
 }

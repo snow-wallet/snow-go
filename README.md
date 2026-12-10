@@ -47,6 +47,10 @@ func main() {
 | `client.Ping(ctx)` | [`GET /v1/ping`](https://docs.snowsign.io/reference/ping/) |
 | `client.Accounts(ctx)` | [`GET /v1/accounts`](https://docs.snowsign.io/reference/accounts/), every page |
 | `client.AccountsPage(ctx, page)` | [`GET /v1/accounts`](https://docs.snowsign.io/reference/accounts/), one page |
+| `client.Balances(ctx, filter)` | [`GET /v1/balances`](https://docs.snowsign.io/reference/balances/), every page. With `filter.AccountID`, [one account's](https://docs.snowsign.io/reference/accounts/balances/) |
+| `client.BalancesPage(ctx, filter, page)` | The same, one page |
+| `client.Transactions(ctx, filter)` | [`GET /v1/transactions`](https://docs.snowsign.io/reference/transactions/), every page. With `filter.AccountID`, [one account's](https://docs.snowsign.io/reference/accounts/transactions/) |
+| `client.TransactionsPage(ctx, filter, page)` | The same, one page |
 
 A list comes in [pages](https://docs.snowsign.io/pagination/). The plain method reads them all; the `Page` one takes `snow.Page{Limit, Cursor}` and returns the next page's cursor, empty on the last.
 

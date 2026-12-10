@@ -16,8 +16,10 @@ type Page struct {
 }
 
 // on is target with the page's query.
-func (p Page) on(target string) string {
-	q := url.Values{}
+func (p Page) on(target string) string { return p.with(target, url.Values{}) }
+
+// with is target with the page's query and a list's filters.
+func (p Page) with(target string, q url.Values) string {
 	if p.Limit != 0 {
 		q.Set("limit", strconv.Itoa(p.Limit))
 	}
