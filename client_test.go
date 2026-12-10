@@ -398,6 +398,11 @@ func TestMoney(t *testing.T) {
 			t.Errorf("got %s %s", r.Method, r.URL.RequestURI())
 		}
 		bodies[r.URL.RequestURI()] = string(body)
+		if data == "" {
+			w.WriteHeader(422)
+			_, _ = w.Write([]byte(`{"success":false,"code":4004,"error":"No provider offers this swap.","data":{"unavailable":[{"provider":"near","reason":"too small"}]}}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"success":true,"code":0,"data":` + data + `}`))
 	})
 	c, err := New(testVault, testKey, key, WithBaseURL(srv.URL))
@@ -432,5 +437,13 @@ func TestMoney(t *testing.T) {
 	}
 	if want := `{"quote_id":"q1","slippage_bps":100}`; bodies["/v1/swaps"] != want {
 		t.Fatalf("swap body %s", bodies["/v1/swaps"])
+	}
+	// No route: the reasons come with the error.
+	replies["POST /v1/swaps/quote"] = ""
+	_, err = c.QuoteSwap(ctx, SwapQuoteRequest{AccountID: account, From: Coin("Ripple"), To: Coin("BSC"), Max: true})
+	var e *Error
+	var why SwapQuote
+	if !errors.As(err, &e) || e.Code != CodeNoRoute || json.Unmarshal(e.Data, &why) != nil || len(why.Unavailable) != 1 || why.Unavailable[0].Reason != "too small" {
+		t.Fatalf("no route: %v %+v", err, why)
 	}
 }

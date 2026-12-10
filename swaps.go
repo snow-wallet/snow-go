@@ -64,7 +64,8 @@ type SwapQuote struct {
 func (q SwapQuote) ExpiresAt() time.Time { return time.UnixMilli(q.ExpiresAtMillis) }
 
 // QuoteSwap quotes a swap: POST /v1/swaps/quote. Any role may call it.
-// When no provider offers the swap the error's code is CodeNoRoute.
+// When no provider offers the swap the error's code is CodeNoRoute, and
+// the *Error's Data is a SwapQuote whose Unavailable says why.
 func (c *Client) QuoteSwap(ctx context.Context, r SwapQuoteRequest) (*SwapQuote, error) {
 	out := &SwapQuote{}
 	if err := c.Call(ctx, http.MethodPost, "/v1/swaps/quote", r, out); err != nil {

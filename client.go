@@ -179,7 +179,11 @@ func (c *Client) Call(ctx context.Context, method, target string, body, out any)
 			Message: "the response is not a Snow API response"}
 	}
 	if !*env.Success {
-		return &Error{Status: res.StatusCode, RequestID: requestID, Code: env.Code, Message: env.Error}
+		e := &Error{Status: res.StatusCode, RequestID: requestID, Code: env.Code, Message: env.Error}
+		if len(env.Data) > 0 && string(env.Data) != "null" {
+			e.Data = env.Data
+		}
+		return e
 	}
 	if out == nil {
 		return nil

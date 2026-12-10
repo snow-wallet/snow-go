@@ -1,6 +1,7 @@
 package snow
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -34,6 +35,10 @@ type Error struct {
 	Status int
 	// RequestID identifies the request to Snow's support.
 	RequestID string
+	// Data is what the response carried beside the error, if anything:
+	// with CodeNoRoute, a SwapQuote without offers, saying why each
+	// provider has none.
+	Data json.RawMessage
 }
 
 func (e *Error) Error() string {

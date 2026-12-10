@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.1
+
+- `Error.Data`: what a refusal carries beside its error. With `CodeNoRoute`, why each provider has no offer
+
 ## v0.6.0
 
 The API as of Snow 25822fb.
