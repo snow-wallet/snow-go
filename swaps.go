@@ -32,11 +32,15 @@ type SwapOffer struct {
 	FeeUSD       string `json:"fee_usd"`
 	// Seconds is how long the swap is expected to take.
 	Seconds int `json:"seconds"`
-	// Steps are the transactions the vault signs, in order.
+	// Steps are what the vault signs, in order: transactions, or for a
+	// swap by signed order, messages.
 	Steps []string `json:"steps"`
 	// NetworkFee is what the steps cost, in whole units of the source
 	// network's coin. Empty where Snow doesn't know.
 	NetworkFee string `json:"network_fee"`
+	// NetworkFeeUSD is NetworkFee in US dollars: "0" for a swap the vault
+	// only signs messages for. Empty where Snow has no price.
+	NetworkFeeUSD string `json:"network_fee_usd"`
 	// FeeShort: the account lacks the source network's coin to pay the
 	// network fee.
 	FeeShort bool `json:"fee_short"`
