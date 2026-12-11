@@ -19,6 +19,9 @@ type SwapQuoteRequest struct {
 	Max bool `json:"max,omitempty"`
 	// ToAccountID is the account that receives. Empty: AccountID.
 	ToAccountID string `json:"to_account_id,omitempty"`
+	// ToAddress is an address outside the vault that receives, on To's
+	// network, in place of an account. Only NEAR Intents delivers there.
+	ToAddress string `json:"to_address,omitempty"`
 }
 
 // SwapOffer is one provider's offer for a swap.

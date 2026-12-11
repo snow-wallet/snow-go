@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.0
+
+- `SwapQuoteRequest.ToAddress`: a swap delivered to an address outside the vault, through NEAR Intents
+
 ## v0.6.3
 
 - `SwapOffer.NetworkFeeUSD`: a swap's network fee in US dollars, "0" for a swap the vault only signs messages for
