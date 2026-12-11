@@ -88,6 +88,9 @@ type SwapRequest struct {
 	Provider string `json:"provider,omitempty"`
 	// SlippageBps is the slippage the swap tolerates, in basis points.
 	SlippageBps int `json:"slippage_bps"`
+	// OrderExpirySecs is how long a swap by signed order stays open to be
+	// filled, in seconds (120 to 1800). Zero: 1800. Other swaps ignore it.
+	OrderExpirySecs int `json:"order_expiry_secs,omitempty"`
 }
 
 // Swap is a swap that was made.

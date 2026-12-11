@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.1
+
+- `SwapRequest.OrderExpirySecs`: how long a swap by signed order stays open to be filled
+
 ## v0.7.0
 
 - `SwapQuoteRequest.ToAddress`: a swap delivered to an address outside the vault, through NEAR Intents
