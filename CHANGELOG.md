@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.3
+
+- `SwapOffer.NetworkFeeUSD`: a swap's network fee in US dollars, "0" for a swap the vault only signs messages for
+
 ## v0.6.1
 
 - `Error.Data`: what a refusal carries beside its error. With `CodeNoRoute`, why each provider has no offer
